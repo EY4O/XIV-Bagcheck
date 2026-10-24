@@ -52,7 +52,7 @@ for everything still needed and adds up the cost to finish.
 2. Under **Experimental → Custom Plugin Repositories**, add this URL and save:
 
    ```text
-   https://ey4o.github.io/XIV-Plugins/repo.json
+   https://xiv.eternalpose.io/repo.json
    ```
 
 3. Open `/xlplugins`, then find and install **Bagcheck**.

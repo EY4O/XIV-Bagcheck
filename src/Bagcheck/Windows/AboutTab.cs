@@ -8,7 +8,7 @@ namespace Bagcheck.Windows;
 
 public sealed class AboutTab(Plugin plugin)
 {
-    private const string SiteUrl = "https://ey4o.github.io/XIV-Plugins/";
+    private const string SiteUrl = "https://xiv.eternalpose.io/";
     private const string SourceUrl = "https://github.com/EY4O/Bagcheck";
 
     public void Draw()
