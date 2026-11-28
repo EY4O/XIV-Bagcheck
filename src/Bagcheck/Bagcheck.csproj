@@ -7,7 +7,7 @@
     <Punchline>A shopping list and retainer tracker for crafters.</Punchline>
     <Description>Know what you need, what you have, and where it's cheapest. Bagcheck keeps count; you do the shopping.</Description>
     <Tags>shopping;crafting;teamcraft;retainer;marketboard;tracker</Tags>
-    <RepoUrl>https://github.com/EY4O/Bagcheck</RepoUrl>
+    <RepoUrl>https://github.com/EY4O/XIV-Bagcheck</RepoUrl>
     <IconUrl>https://xiv.eternalpose.io/assets/bagcheck-icon.png</IconUrl>
     <AcceptsFeedback>false</AcceptsFeedback>
   </PropertyGroup>

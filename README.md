@@ -5,8 +5,8 @@
 <p align="center"><b>Know what you need, what you have, and where it's cheapest.</b></p>
 
 <p align="center">
-  <a href="https://github.com/EY4O/Bagcheck/blob/main/LICENSE"><img src="https://img.shields.io/github/license/EY4O/Bagcheck?color=blue" alt="License"></a>
-  <a href="https://github.com/EY4O/Bagcheck/commits/main"><img src="https://img.shields.io/github/last-commit/EY4O/Bagcheck?color=green&logo=github" alt="Last commit"></a>
+  <a href="https://github.com/EY4O/XIV-Bagcheck/blob/main/LICENSE"><img src="https://img.shields.io/github/license/EY4O/XIV-Bagcheck?color=blue" alt="License"></a>
+  <a href="https://github.com/EY4O/XIV-Bagcheck/commits/main"><img src="https://img.shields.io/github/last-commit/EY4O/XIV-Bagcheck?color=green&logo=github" alt="Last commit"></a>
   <a href="https://ko-fi.com/looneth"><img src="https://img.shields.io/badge/Ko--fi-Support-FF813F?logo=ko-fi&logoColor=white" alt="Support on Ko-fi"></a>
 </p>
 
@@ -62,7 +62,7 @@ for everything still needed and adds up the cost to finish.
 Build it from source (needs the [.NET 10 SDK](https://dotnet.microsoft.com/download)):
 
 ```bash
-git clone https://github.com/EY4O/Bagcheck.git
+git clone https://github.com/EY4O/XIV-Bagcheck.git
 ```
 
 ```bash
