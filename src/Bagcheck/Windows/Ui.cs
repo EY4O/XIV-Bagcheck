@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface.Textures;
 using Dalamud.Interface.Utility;
 using Bagcheck.Game;
 
@@ -66,12 +65,7 @@ internal static class Ui
 
     public static void Icon(ItemCatalog items, uint itemId, bool hq, float size = 22)
     {
-        var scaled = new Vector2(size, size) * ImGuiHelpers.GlobalScale;
-        if (items.Get(itemId) is { } info &&
-            Plugin.TextureProvider.GetFromGameIcon(new GameIconLookup(info.Icon, hq)).GetWrapOrDefault() is { } texture)
-            ImGui.Image(texture.Handle, scaled);
-        else
-            ImGui.Dummy(scaled);
+        SharpImages.DrawIcon(items.Get(itemId)?.Icon ?? 0, hq, size * ImGuiHelpers.GlobalScale);
     }
 
     public static string Ago(DateTimeOffset time)
