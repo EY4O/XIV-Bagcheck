@@ -35,11 +35,15 @@ dotnet test tests/Bagcheck.Core.Tests
 |---|---|
 | `ShoppingListTests` | adding entries, needs across groups, paused groups, removing groups |
 | `TeamcraftTests` | parsing "Copy as text" lists, sorting raw/craftable/unknown, updating a group |
-| `StockTests` | adding up bags, crystals, saddlebag and retainers; HQ only; expiry; saving |
-| `PriceTests` | cheapest fill across worlds, tax, sales median, NPC prices, totals |
+| `StockTests` | adding up bags, crystals, saddlebag and retainers; HQ only; expiry; saving; damaged files |
+| `VisitCheckTests` | when a retainer, retainer list or saddlebag reading can be trusted |
+| `PriceTests` | cheapest fill across worlds (checked against every combination), tax, sales median, NPC prices, totals, shopping by world |
 | `RetainerTests` | retainer roster per character, saved listings, filter, undercut checks |
 | `VendorTests` | NPC vendor offers, reachable zones first |
-| `UniversalisClientTests` | quality filter, caching, request spacing, retries |
+| `UniversalisClientTests` | quality filter, batches, caching, request spacing, retries, giving up, stopping a check |
+
+GitHub runs these on every push and pull request (`.github/workflows/tests.yml`). The plugin itself needs Dalamud's
+libraries, so build that locally.
 
 Anything that needs the game (reading inventories, the right-click menu, windows) is checked by hand in game.
 

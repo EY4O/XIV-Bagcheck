@@ -169,6 +169,70 @@ internal static class Theme
         ImGui.Dummy(size);
     }
 
+    /// <summary>The width a pill takes up, for placing one from the right.</summary>
+    public static float PillWidth(string text) => ImGui.CalcTextSize(text).X + (On ? 16 * ImGuiHelpers.GlobalScale : 0);
+
+    public static float PillHeight => ImGui.GetTextLineHeight() + (On ? ImGui.GetStyle().FramePadding.Y : 0);
+
+    private static uint PanelFill => On ? ImGui.GetColorU32(Surface) : ImGui.GetColorU32(ImGuiCol.FrameBg, 0.5f);
+
+    /// <summary>Behind a heading row, such as a group on the list or a retainer.</summary>
+    public static uint BandFill => On ? ImGui.GetColorU32(Rgb(0x24252D)) : ImGui.GetColorU32(ImGuiCol.FrameBg, 0.6f);
+
+    /// <summary>A filled, rounded box at the cursor. Draw over it afterwards; the cursor doesn't move.</summary>
+    public static void Panel(Vector2 size)
+    {
+        var start = ImGui.GetCursorScreenPos();
+        ImGui.GetWindowDrawList().AddRectFilled(start, start + size, PanelFill, 6 * ImGuiHelpers.GlobalScale);
+    }
+
+    public static float TileHeight => ImGui.GetTextLineHeight() * 2 + 26 * ImGuiHelpers.GlobalScale;
+
+    /// <summary>One number worth seeing at a glance: a quiet label, the figure, and a bar along the bottom if it has one.</summary>
+    /// <param name="note">Shown quietly after the figure.</param>
+    public static void Tile(string label, string value, string note, float width, Tone tone = Tone.Accent, float? progress = null)
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var size = new Vector2(width, TileHeight);
+        var start = ImGui.GetCursorScreenPos();
+        var pad = 10 * scale;
+        var line = ImGui.GetTextLineHeight();
+        var draw = ImGui.GetWindowDrawList();
+        Panel(size);
+
+        draw.PushClipRect(start, start + size - new Vector2(pad * 0.5f, 0), true);
+        draw.AddText(start + new Vector2(pad, 7 * scale), ImGui.GetColorU32(Muted), label);
+        var second = start + new Vector2(pad, 7 * scale + line + 3 * scale);
+        draw.AddText(second, tone == Tone.Neutral ? ImGui.GetColorU32(ImGuiCol.Text) : ImGui.GetColorU32(Color(tone)), value);
+        if (note.Length > 0)
+            draw.AddText(second + new Vector2(ImGui.CalcTextSize(value).X + 7 * scale, 0), ImGui.GetColorU32(Muted), note);
+        draw.PopClipRect();
+
+        if (progress is { } amount)
+        {
+            var from = start + new Vector2(pad, size.Y - 8 * scale);
+            var length = width - pad * 2;
+            draw.AddRectFilled(from, from + new Vector2(length, 3 * scale), ImGui.GetColorU32(ImGuiCol.FrameBgHovered), 1.5f * scale);
+            if (amount > 0)
+                draw.AddRectFilled(from, from + new Vector2(length * Math.Min(amount, 1), 3 * scale), ImGui.GetColorU32(Color(tone)), 1.5f * scale);
+        }
+        ImGui.Dummy(size);
+    }
+
+    /// <summary>Buttons joined in a row, one of them chosen. Returns the choice.</summary>
+    public static int Segments(string id, int chosen, params string[] labels)
+    {
+        using var _ = ImRaii.PushId(id);
+        using var spacing = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, new Vector2(2 * ImGuiHelpers.GlobalScale, ImGui.GetStyle().ItemSpacing.Y));
+        for (var i = 0; i < labels.Length; i++)
+        {
+            if (i > 0) ImGui.SameLine();
+            using var colors = i == chosen ? Filled(On ? Mix(Surface, Accent, 0.45f) : ImGuiColors.DalamudGrey3, White, true) : null;
+            if (ImGui.Button(labels[i])) chosen = i;
+        }
+        return chosen;
+    }
+
     /// <summary>A small heading for a group of settings.</summary>
     public static void Section(string title)
     {

@@ -60,6 +60,7 @@ public sealed class ImportWindow : ThemedWindow
             {
                 targetGroup = null;
                 groupName = "";
+                Reparse();
             }
         }
         else
@@ -81,27 +82,37 @@ public sealed class ImportWindow : ThemedWindow
         }
 
         var counts = rows.GroupBy(r => r.Status).ToDictionary(g => g.Key, g => g.Count());
-        ImGui.TextWrapped($"{rows.Count} items: {counts.GetValueOrDefault(ImportStatus.Ready)} raw materials, " +
-                          $"{counts.GetValueOrDefault(ImportStatus.Craftable)} you can craft (not ticked), " +
-                          $"{counts.GetValueOrDefault(ImportStatus.NotMarketable)} not on the market, " +
-                          $"{counts.GetValueOrDefault(ImportStatus.Unknown)} not recognised" +
-                          (parsed.Rejected.Count > 0 ? $"; {parsed.Rejected.Count} lines skipped." : "."));
+        var first = true;
+        void Count(ImportStatus status, string text, Tone tone)
+        {
+            if (counts.GetValueOrDefault(status) is var n && n > 0) Chip($"{n} {text}", tone);
+        }
+        void Chip(string label, Tone tone)
+        {
+            if (!first) Ui.Flow(Theme.PillWidth(label));
+            first = false;
+            Theme.Pill(label, tone);
+        }
+        Count(ImportStatus.Ready, "raw materials", Tone.Good);
+        Count(ImportStatus.Craftable, "you can craft", Tone.Neutral);
+        Count(ImportStatus.TooMany, "too many", Tone.Bad);
+        Count(ImportStatus.NotMarketable, "not on the market", Tone.Bad);
+        Count(ImportStatus.Unknown, "not recognised", Tone.Bad);
+        if (parsed.Rejected.Count > 0)
+        {
+            Chip(parsed.Rejected.Count == 1 ? "1 line skipped" : $"{parsed.Rejected.Count} lines skipped", Tone.Warning);
+            Ui.Tip(() => string.Join("\n", parsed.Rejected.Take(20)) + (parsed.Rejected.Count > 20 ? $"\nand {parsed.Rejected.Count - 20} more" : ""));
+        }
 
-        var changes = TeamcraftImport.Plan(list, targetGroup, rows.Where((_, i) => ticked.Contains(i)));
+        var changes = TeamcraftImport.Plan(list, targetGroup, rows, rows.Where((_, i) => ticked.Contains(i)));
         var byItem = changes.Where(c => c.Kind != ChangeKind.Remove).ToDictionary(c => c.ItemId);
         var removals = changes.Where(c => c.Kind == ChangeKind.Remove).ToList();
-        var footer = ImGui.GetFrameHeightWithSpacing() * (2 + (removals.Count > 0 ? 1 : 0) + (parsed.Rejected.Count > 0 ? 1 : 0));
+        var footer = ImGui.GetFrameHeightWithSpacing() * (1 + (removals.Count > 0 ? 1 : 0)) + ImGui.GetStyle().ItemSpacing.Y;
         using (var child = ImRaii.Child("##preview", new Vector2(0, -footer)))
         {
             if (child.Success) DrawPreview(byItem);
         }
 
-        if (parsed.Rejected.Count > 0)
-        {
-            using var node = ImRaii.TreeNode($"Skipped lines ({parsed.Rejected.Count})###skipped");
-            if (node.Success)
-                foreach (var line in parsed.Rejected) ImGui.TextDisabled(line);
-        }
         if (removals.Count > 0)
         {
             ImGui.Checkbox($"Remove {removals.Count} item{(removals.Count == 1 ? "" : "s")} no longer on this list", ref removeMissing);
@@ -122,6 +133,7 @@ public sealed class ImportWindow : ThemedWindow
 
     private void DrawPreview(Dictionary<uint, ImportChange> byItem)
     {
+        var rowHeight = ImGui.GetFrameHeight();
         using var table = ImRaii.Table("##rows", 5,
             ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingFixedFit);
         if (!table.Success) return;
@@ -150,32 +162,32 @@ public sealed class ImportWindow : ThemedWindow
                 }
             }
             ImGui.TableNextColumn();
-            ImGui.TextUnformatted(row.Name);
+            Ui.Cell(rowHeight, row.Name);
             if (row.Section != null) Ui.Tip(row.Section);
             ImGui.TableNextColumn();
-            ImGui.TextUnformatted(row.Quantity.ToString("N0"));
+            Ui.Cell(rowHeight, row.Quantity.ToString("N0"), right: true);
             ImGui.TableNextColumn();
             var (label, tone, tip) = row.Status switch
             {
                 ImportStatus.Ready => ("Raw material", Tone.Good, "No recipe makes this, so it's ticked."),
-                ImportStatus.Craftable => ("Craftable", Tone.Neutral, "You could craft this, so it isn't ticked. Tick it to buy it instead."),
+                ImportStatus.Craftable => ("Craftable", Tone.Neutral, "You could craft this, so it's only ticked if the group already has it. Tick it to buy it instead."),
                 ImportStatus.NotMarketable => ("Not on market", Tone.Bad, "This can't be bought on the market board."),
                 ImportStatus.TooMany => ("Too many", Tone.Bad, $"An entry holds at most {ShoppingList.MaxNeeded:N0}."),
                 _ => ("Not recognised", Tone.Bad, "No item has exactly this name. Teamcraft set to another language won't match."),
             };
+            Ui.Middle(rowHeight, Theme.PillHeight);
             Theme.Pill(label, tone);
             Ui.Tip(tip);
             ImGui.TableNextColumn();
             if (!ticked.Contains(i) || !byItem.TryGetValue(row.ItemId, out var change))
             {
-                ImGui.TextDisabled("-");
                 continue;
             }
             switch (change.Kind)
             {
-                case ChangeKind.Add: ImGui.TextUnformatted("New"); break;
-                case ChangeKind.Update: ImGui.TextUnformatted($"{change.Existing!.Needed:N0} > {change.Quantity:N0}"); break;
-                default: ImGui.TextDisabled("Same"); break;
+                case ChangeKind.Add: Ui.Cell(rowHeight, "New", Theme.Good); break;
+                case ChangeKind.Update: Ui.Cell(rowHeight, $"{change.Existing!.Needed:N0} > {change.Quantity:N0}", Theme.Warning); break;
+                default: Ui.Cell(rowHeight, "Same", Theme.Muted); break;
             }
         }
     }
@@ -189,7 +201,7 @@ public sealed class ImportWindow : ThemedWindow
             : null);
         ticked.Clear();
         for (var i = 0; i < rows.Count; i++)
-            if (rows[i].TickedByDefault) ticked.Add(i);
+            if (TeamcraftImport.TickedFor(plugin.Configuration.List, targetGroup, rows[i])) ticked.Add(i);
     }
 
     private void Import(IReadOnlyList<ImportChange> changes)

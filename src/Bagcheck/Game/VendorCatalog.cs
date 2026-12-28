@@ -22,36 +22,52 @@ public sealed class VendorCatalog
     {
         get
         {
-            building ??= Task.Run(Build);
+            building ??= Task.Run(() =>
+            {
+                try
+                {
+                    return Build();
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log.Error(ex, "Reading the vendor data failed");
+                    throw;
+                }
+            });
             return building.IsCompletedSuccessfully ? building.Result : VendorIndex.Empty;
         }
     }
 
-    public bool Ready => building is { IsCompletedSuccessfully: true };
+    /// <summary>The shop data couldn't be read, so no NPC prices are known.</summary>
+    public bool Failed => building is { IsFaulted: true };
 
     private static VendorIndex Build()
     {
         var data = Plugin.DataManager;
 
+        // Shops that need a quest or only open during an event can't be counted on.
+        var lockedShops = data.GetExcelSheet<GilShop>().Where(s => s.Quest.RowId != 0 || s.FestivalId != 0).Select(s => s.RowId).ToHashSet();
         var rows = new List<ShopRow>();
         foreach (var shop in data.GetSubrowExcelSheet<GilShopItem>())
             foreach (var row in shop)
-                rows.Add(new(row.RowId, row.Item.RowId, row.QuestRequired.Any(q => q.RowId != 0)));
+                rows.Add(new(row.RowId, row.Item.RowId,
+                    lockedShops.Contains(row.RowId) || row.AchievementRequired.RowId != 0 || row.QuestRequired.Any(q => q.RowId != 0)));
         var shops = rows.Select(r => r.ShopId).ToHashSet();
 
         // An NPC opens a shop directly, through a PreHandler, or from a TopicSelect menu whose entries can be either.
         var preHandlers = data.GetExcelSheet<PreHandler>();
         var topics = data.GetExcelSheet<TopicSelect>();
+        uint? Behind(uint id) => preHandlers.GetRowOrDefault(id) is { UnlockQuest.RowId: 0 } pre && shops.Contains(pre.Target.RowId)
+            ? pre.Target.RowId : null;
         IEnumerable<uint> Opens(uint id)
         {
             if (shops.Contains(id)) yield return id;
-            if (preHandlers.GetRowOrDefault(id) is { } pre && shops.Contains(pre.Target.RowId)) yield return pre.Target.RowId;
+            if (Behind(id) is { } direct) yield return direct;
             if (topics.GetRowOrDefault(id) is not { } topic) yield break;
             foreach (var entry in topic.Shop)
             {
                 if (shops.Contains(entry.RowId)) yield return entry.RowId;
-                if (preHandlers.GetRowOrDefault(entry.RowId) is { } inner && shops.Contains(inner.Target.RowId))
-                    yield return inner.Target.RowId;
+                if (Behind(entry.RowId) is { } inner) yield return inner;
             }
         }
 
@@ -69,7 +85,9 @@ public sealed class VendorCatalog
         {
             if (level.Type != NpcPlacement || !vendors.Contains(level.Object.RowId)) continue;
             var territory = level.Territory.RowId;
-            var zone = territories.GetRowOrDefault(territory)?.PlaceName.ValueNullable?.Name.ExtractText() is { Length: > 0 } name
+            // Not inside duties and other instances, which you can't just walk into.
+            if (territories.GetRowOrDefault(territory) is not { ContentFinderCondition.RowId: 0 } row) continue;
+            var zone = row.PlaceName.ValueNullable?.Name.ExtractText() is { Length: > 0 } name
                 ? name : $"#{territory}";
             placements.Add((level.Object.RowId, new VendorPlace(territory, zone, withAetheryte.Contains(territory))));
         }

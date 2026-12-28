@@ -5,6 +5,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
+using Bagcheck.Core.Market;
 using Bagcheck.Core.Retainers;
 using Bagcheck.Game;
 
@@ -19,149 +20,236 @@ public sealed class RetainersTab(Plugin plugin)
 
     public void Draw()
     {
-        var reader = plugin.Reader;
-        if (reader.Problem is { } problem) ImGui.TextColored(Theme.Bad, problem);
-        if (reader.Retainers.Error is { } error) ImGui.TextColored(Theme.Bad, error);
+        Ui.Problems(plugin.Reader);
         if (plugin.CharacterId == 0)
         {
             ImGui.TextDisabled("Log in to see your retainers.");
             return;
         }
 
-        var records = reader.Retainers.For(plugin.CharacterId);
+        var store = plugin.Reader.Retainers;
+        var records = store.For(plugin.CharacterId);
         if (records.Count == 0)
         {
-            ImGui.TextWrapped("No retainers yet. Open a summoning bell and Bagcheck will note your retainers and their gil. " +
-                              "Open a retainer's market to see what it has listed.");
+            ImGuiHelpers.ScaledDummy(24);
+            WelcomeWindow.Logo(56);
+            ImGuiHelpers.ScaledDummy(6);
+            Ui.Centered("No retainers yet");
+            using var muted = ImRaii.PushColor(ImGuiCol.Text, Theme.Muted);
+            Ui.Centered("Open a summoning bell and Bagcheck will note your retainers and their gil.");
+            Ui.Centered("Open a retainer's market to see what it has listed.");
             return;
         }
 
-        var totals = RetainerView.Totals(records);
-        ImGui.TextUnformatted($"{totals.Gil:N0} gil   ·   {totals.Listed} of {totals.Slots} market slots in use   ·   " +
-                              $"{totals.Active} of {totals.Total} retainers active");
-        ImGui.SameLine();
-        ImGui.TextDisabled("(?)");
-        Ui.Tip("Updated whenever you open a summoning bell, and each retainer's listings when you open its market.");
-
-        DrawToolbar(records);
-        ImGui.Separator();
-
-        var own = records.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var world = Worlds.HomeName;
-        var scale = ImGuiHelpers.GlobalScale;
-        float gilColumn = 300 * scale, listedColumn = 430 * scale;
-        ImGui.TextDisabled("Retainer");
-        ImGui.SameLine(gilColumn);
-        ImGui.TextDisabled("Gil");
-        ImGui.SameLine(listedColumn);
-        ImGui.TextDisabled("Market");
+        var own = store.OwnNames(plugin.CharacterId, Worlds.Home);
+        var standings = records.ToDictionary(r => r.RetainerId,
+            r => (r.Listings ?? []).Select(l => RetainerView.Compare(l, Market(world, l.ItemId), own)).ToArray());
+
+        DrawTiles(records, standings);
+        ImGui.Spacing();
+        DrawToolbar(records, world);
+        ImGui.Spacing();
 
         using var child = ImRaii.Child("##retainers");
         if (!child.Success) return;
-        foreach (var (record, listingMatched) in RetainerView.Filter(records, filter, showInactive))
+        foreach (var (record, listingMatched) in RetainerView.Filter(records, filter.Trim(), showInactive))
         {
             using var id = ImRaii.PushId(record.RetainerId.ToString());
-            if (!record.Available)
-            {
-                ImGui.TextDisabled($"      {record.Name} (inactive)");
-                ImGui.SameLine(gilColumn);
-                ImGui.TextDisabled(record.Gil.ToString("N0"));
-                continue;
-            }
-
-            ImGui.SetNextItemOpen(listingMatched || expanded.Contains(record.RetainerId), ImGuiCond.Always);
-            var open = ImGui.TreeNodeEx("##retainer", ImGuiTreeNodeFlags.SpanFullWidth, record.Name);
-            if (ImGui.IsItemClicked() && !listingMatched)
-            {
-                if (!expanded.Remove(record.RetainerId)) expanded.Add(record.RetainerId);
-            }
-            Ui.Tip(record.ListingsSeenAt is { } seen
-                ? $"Listings seen {Ui.Ago(seen)}."
-                : "Listings not seen yet: open this retainer's market once.");
-
-            ImGui.SameLine(gilColumn);
-            ImGui.TextUnformatted(record.Gil.ToString("N0"));
-            ImGui.SameLine(listedColumn);
-            var count = record.Listings?.Length ?? record.MarketCount;
-            ImGui.ProgressBar(count / 20f, new Vector2(130 * scale, ImGui.GetTextLineHeight()), $"{count} / 20");
-
-            if (!open) continue;
+            if (!Band(record, standings[record.RetainerId], listingMatched)) continue;
+            using var indent = ImRaii.PushIndent(8 * ImGuiHelpers.GlobalScale, false);
+            if (record.ListingsChanged)
+                ImGui.TextColored(Theme.Warning, $"The bell says {record.MarketCount} are listed now, so some of these have sold or changed. " +
+                                                 "Open this retainer's market to refresh.");
             if (record.Listings == null) ImGui.TextDisabled("Open this retainer's market to see its listings.");
             else if (record.Listings.Length == 0) ImGui.TextDisabled("Nothing listed.");
-            else DrawListings(record, own, world);
-            ImGui.TreePop();
+            else DrawListings(record.Listings, standings[record.RetainerId], world);
+            ImGui.Spacing();
         }
     }
 
-    private void DrawToolbar(IReadOnlyList<RetainerRecord> records)
+    private MarketSnapshot? Market(string world, uint itemId) => plugin.ListingPrices.For(world, new(itemId, null));
+
+    private static void DrawTiles(IReadOnlyList<RetainerRecord> records, Dictionary<ulong, Comparison[]> standings)
+    {
+        var totals = RetainerView.Totals(records);
+        var width = (ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X * 2) / 3;
+        Theme.Tile("Retainers' gil", $"{totals.Gil:N0} gil", "", width, Tone.Neutral);
+        Ui.Tip("Updated whenever you open a summoning bell.");
+        ImGui.SameLine();
+        Theme.Tile("On the market", totals.Listed.ToString("N0"), $"of {totals.Slots} slots, {totals.Active} active retainers", width, Tone.Accent,
+            totals.Slots == 0 ? 0 : totals.Listed / (float)totals.Slots);
+        Ui.Tip("Counted whenever you open a summoning bell, and each retainer's listings when you open its market.");
+        ImGui.SameLine();
+        var all = records.Where(r => r.Available).SelectMany(r => standings[r.RetainerId]).ToList();
+        var undercut = all.Count(c => c.Standing == Standing.Undercut);
+        if (all.All(c => c.Standing == Standing.Unknown)) Theme.Tile("Undercut", "Not checked", "", width, Tone.Neutral);
+        else if (undercut == 0) Theme.Tile("Undercut", "None", "", width, Tone.Good);
+        else Theme.Tile("Undercut", undercut.ToString("N0"), $"of {all.Count} listings", width, Tone.Warning);
+    }
+
+    private void DrawToolbar(IReadOnlyList<RetainerRecord> records, string world)
     {
         var prices = plugin.ListingPrices;
-        var world = Worlds.HomeName;
-        var keys = records.Where(r => r.Available).SelectMany(r => r.Listings ?? []).Select(l => (l.ItemId, l.Hq)).ToList();
-        using (ImRaii.Disabled(prices.Checking || keys.Count == 0 || world.Length == 0))
+        var items = records.Where(r => r.Available).SelectMany(r => r.Listings ?? []).Select(l => l.ItemId).Distinct().ToList();
+        if (prices.Running)
         {
-            if (Theme.PrimaryButton("Check prices")) prices.Check(keys, world);
+            using (ImRaii.Disabled(prices.Stopping))
+                if (ImGui.Button("Stop checking")) prices.Cancel();
         }
-        Ui.TipAlways(keys.Count == 0
-            ? "Nothing listed yet. Open your retainers' markets first."
-            : $"Ask Universalis for the current listings on {world} of everything your retainers are selling.");
+        else
+        {
+            using (ImRaii.Disabled(items.Count == 0 || world.Length == 0))
+                if (Theme.PrimaryButton("Check prices")) prices.Start(items.Select(i => new MarketRequest(i, null)), world);
+            Ui.TipAlways(items.Count == 0
+                ? "Nothing listed yet. Open your retainers' markets first."
+                : $"Ask Universalis for the current listings on {world} of everything your retainers are selling.");
+        }
         ImGui.SameLine();
-        if (prices.Error is { } error) ImGui.TextColored(Theme.Bad, error);
-        else ImGui.TextDisabled(prices.Checking ? "checking..." : prices.CheckedAt is { } at ? $"checked {Ui.Ago(at)}" : "not checked");
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextDisabled(prices.Running ? $"{prices.Done} of {prices.Total}" : prices.CheckedAt is { } at ? $"checked {Ui.Ago(at)}" : "not checked");
+        if (!prices.Running && prices.FailureCount > 0)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Theme.Bad, $"{prices.FailureCount} failed");
+            Ui.Tip(() => string.Join("\n", prices.Failures.Take(20).Select(f =>
+                $"{plugin.Items.Get(f.Request.ItemId)?.Name ?? $"#{f.Request.ItemId}"}: {f.Reason}")));
+        }
 
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(220 * ImGuiHelpers.GlobalScale);
+        ImGui.SameLine(0, 14 * ImGuiHelpers.GlobalScale);
+        ImGui.SetNextItemWidth(180 * ImGuiHelpers.GlobalScale);
         ImGui.InputTextWithHint("##retainerFilter", "Find a retainer or item", ref filter, 64);
         ImGui.SameLine();
         ImGui.Checkbox("Show inactive", ref showInactive);
         ImGui.SameLine();
-        if (ImGui.SmallButton("Expand all")) foreach (var r in records) expanded.Add(r.RetainerId);
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Collapse all")) expanded.Clear();
+        var anyOpen = records.Any(r => expanded.Contains(r.RetainerId));
+        if (!ImGui.Button(anyOpen ? "Collapse all" : "Expand all")) return;
+        if (anyOpen) expanded.Clear();
+        else foreach (var r in records) expanded.Add(r.RetainerId);
     }
 
-    private void DrawListings(RetainerRecord record, IReadOnlySet<string> own, string world)
+    /// <summary>A retainer's own row, which opens to its listings. Returns whether it's open.</summary>
+    private bool Band(RetainerRecord record, Comparison[] standings, bool listingMatched)
     {
+        var scale = ImGuiHelpers.GlobalScale;
+        var size = new Vector2(ImGui.GetContentRegionAvail().X, 30 * scale);
+        var start = ImGui.GetCursorScreenPos();
+        var draw = ImGui.GetWindowDrawList();
+        if (ImGui.InvisibleButton("##band", size) && record.Available && !listingMatched && !expanded.Remove(record.RetainerId))
+            expanded.Add(record.RetainerId);
+        var open = record.Available && (listingMatched || expanded.Contains(record.RetainerId));
+        draw.AddRectFilled(start, start + size, record.Available && ImGui.IsItemHovered() ? ImGui.GetColorU32(ImGuiCol.HeaderHovered) : Theme.BandFill, 5 * scale);
+        Ui.Tip(!record.Available ? "This retainer isn't in use."
+            : record.ListingsSeenAt is { } seen ? $"Listings seen {Ui.Ago(seen)}."
+            : "Listings not seen yet: open this retainer's market once.");
+
+        var textY = (size.Y - ImGui.GetTextLineHeight()) / 2;
+        var normal = record.Available ? ImGui.GetColorU32(ImGuiCol.Text) : ImGui.GetColorU32(Theme.Muted);
+        void Text(float x, string text, uint color) => draw.AddText(start + new Vector2(x, textY), color, text);
+
+        if (record.Available)
+        {
+            var arrow = start + new Vector2(14 * scale, size.Y / 2);
+            var r = 4 * scale;
+            if (open) draw.AddTriangleFilled(arrow + new Vector2(-r, -r * 0.6f), arrow + new Vector2(r, -r * 0.6f), arrow + new Vector2(0, r * 0.8f), normal);
+            else draw.AddTriangleFilled(arrow + new Vector2(-r * 0.6f, -r), arrow + new Vector2(r * 0.8f, 0), arrow + new Vector2(-r * 0.6f, r), normal);
+        }
+        Text(28 * scale, record.Name, normal);
+
+        // Laid out from the right: how the listings stand, slots in use, gil.
+        var bar = new Vector2(110 * scale, 14 * scale);
+        var barX = size.X - 130 * scale - bar.X;
+        var gil = record.Gil.ToString("N0") + " gil";
+        Text(barX - 20 * scale - ImGui.CalcTextSize(gil).X, gil, normal);
+        if (record.Available)
+        {
+            var barStart = start + new Vector2(barX, (size.Y - bar.Y) / 2);
+            draw.AddRectFilled(barStart, barStart + bar, ImGui.GetColorU32(ImGuiCol.FrameBgHovered), 4 * scale);
+            if (record.Listed > 0)
+                draw.AddRectFilled(barStart, barStart + bar with { X = bar.X * Math.Min(1, record.Listed / 20f) },
+                    ImGui.GetColorU32(Theme.AccentText with { W = 0.45f }), 4 * scale);
+            var label = $"{record.Listed} / 20";
+            draw.AddText(barStart + (bar - ImGui.CalcTextSize(label)) / 2, normal, label);
+        }
+
+        var undercut = standings.Count(c => c.Standing == Standing.Undercut);
+        var (status, tone) = !record.Available ? ("Inactive", Tone.Neutral)
+            : record.Listings == null ? ("Not seen", Tone.Neutral)
+            : record.ListingsChanged ? ("Changed", Tone.Warning)
+            : undercut > 0 ? ($"{undercut} undercut", Tone.Warning)
+            : standings.Length > 0 && standings.All(c => c.Standing == Standing.Lowest) ? ("All lowest", Tone.Good)
+            : ("", Tone.Neutral);
+        if (status.Length > 0)
+        {
+            var after = ImGui.GetCursorPos();
+            ImGui.SetCursorScreenPos(start + new Vector2(size.X - 10 * scale - Theme.PillWidth(status), (size.Y - Theme.PillHeight) / 2));
+            Theme.Pill(status, tone);
+            ImGui.SetCursorPos(after);
+        }
+        return open;
+    }
+
+    private void DrawListings(RetainerListing[] listings, Comparison[] standings, string world)
+    {
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.CellPadding, new Vector2(6, 2) * ImGuiHelpers.GlobalScale);
         using var table = ImRaii.Table("##listings", 6, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit);
         if (!table.Success) return;
         var scale = ImGuiHelpers.GlobalScale;
+        var row = 24 * scale;
         ImGui.TableSetupColumn("##icon", ImGuiTableColumnFlags.WidthFixed, 24 * scale);
         ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Qty", ImGuiTableColumnFlags.WidthFixed, 50 * scale);
-        ImGui.TableSetupColumn("Price", ImGuiTableColumnFlags.WidthFixed, 90 * scale);
+        ImGui.TableSetupColumn("Qty", ImGuiTableColumnFlags.WidthFixed, 46 * scale);
+        ImGui.TableSetupColumn("Each", ImGuiTableColumnFlags.WidthFixed, 86 * scale);
         ImGui.TableSetupColumn("Total", ImGuiTableColumnFlags.WidthFixed, 100 * scale);
         ImGui.TableSetupColumn("Market", ImGuiTableColumnFlags.WidthFixed, 150 * scale);
-        ImGui.TableHeadersRow();
+        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+        Ui.Header("");
+        Ui.Header("Item");
+        Ui.Header("Qty", true);
+        Ui.Header("Each", true);
+        Ui.Header("Total", true);
+        Ui.Header("Market");
 
-        foreach (var listing in record.Listings!)
+        for (var i = 0; i < listings.Length; i++)
         {
-            ImGui.TableNextRow();
+            var listing = listings[i];
+            var comparison = standings[i];
+            ImGui.TableNextRow(ImGuiTableRowFlags.None, row);
             ImGui.TableNextColumn();
-            Ui.Icon(plugin.Items, listing.ItemId, listing.Hq, 20);
+            Ui.Icon(plugin.Items, listing.ItemId, listing.Hq, 24);
             ImGui.TableNextColumn();
-            ImGui.TextUnformatted(listing.Hq ? listing.Name + " (HQ)" : listing.Name);
+            Ui.Cell(row, listing.Name);
+            if (listing.Hq)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(Theme.AccentText, "HQ");
+            }
             ImGui.TableNextColumn();
-            ImGui.TextUnformatted(listing.Quantity.ToString("N0"));
+            Ui.Cell(row, listing.Quantity.ToString("N0"), right: true);
             ImGui.TableNextColumn();
-            ImGui.TextUnformatted(listing.UnitPrice.ToString("N0"));
+            Ui.Cell(row, listing.UnitPrice.ToString("N0"), right: true);
             ImGui.TableNextColumn();
-            ImGui.TextUnformatted((listing.UnitPrice * (ulong)listing.Quantity).ToString("N0"));
+            Ui.Cell(row, (listing.UnitPrice * (ulong)listing.Quantity).ToString("N0"), right: true);
             ImGui.TableNextColumn();
-
-            var market = plugin.ListingPrices.For(world, listing.ItemId, listing.Hq);
-            var comparison = RetainerView.Compare(listing, market, own);
-            var tone = comparison.Standing switch
+            Ui.Middle(row, Theme.PillHeight);
+            Theme.Pill(comparison.ToString(), comparison.Standing switch
             {
                 Standing.Lowest => Tone.Good,
                 Standing.Undercut => Tone.Warning,
                 _ => Tone.Neutral,
-            };
-            Theme.Pill(comparison.ToString(), tone);
-            Ui.Tip(market == null
-                ? "Press Check prices to compare."
-                : comparison.Cheapest is { } cheapest
-                    ? $"Cheapest other {(listing.Hq ? "HQ" : "NQ")} listing on {world}: {cheapest:N0} gil. Checked {Ui.Ago(market.FetchedAt)}."
-                    : $"No other {(listing.Hq ? "HQ" : "NQ")} listings on {world}. Checked {Ui.Ago(market.FetchedAt)}.");
+            });
+            Ui.Tip(() => MarketTip(listing, comparison, world));
         }
+    }
+
+    private string MarketTip(RetainerListing listing, Comparison comparison, string world)
+    {
+        if (Market(world, listing.ItemId) is not { } market)
+            return plugin.ListingPrices.FailureOf(new(listing.ItemId, null)) ?? "Press Check prices to compare.";
+        if (market.UploadedAt is not { } uploaded) return $"Nobody has uploaded this item's listings on {world} yet, so there's nothing to compare.";
+        var quality = listing.Hq ? "HQ" : "NQ";
+        return (comparison.Cheapest is { } cheapest
+            ? $"Cheapest other {quality} listing on {world}: {cheapest:N0} gil."
+            : $"No other {quality} listings on {world}.") + $"\nUniversalis last saw this market {Ui.Ago(uploaded)}.";
     }
 }

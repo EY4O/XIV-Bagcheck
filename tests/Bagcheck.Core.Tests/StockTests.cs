@@ -12,7 +12,8 @@ public class StockTests : IDisposable
 
     public void Dispose()
     {
-        if (File.Exists(path)) File.Delete(path);
+        File.Delete(path);
+        File.Delete(path + ".damaged");
     }
 
     private static StockSnapshot Saddlebag(params StockItem[] items) => new(1, StockSnapshot.Saddlebag, 0, "Saddlebag", Now, items);
@@ -66,6 +67,45 @@ public class StockTests : IDisposable
 
         var snapshot = Assert.Single(new StockStore(path, () => Now).For(1));
         Assert.Equal(25, Assert.Single(snapshot.Items).Quantity);
+    }
+
+    [Fact]
+    public void ADamagedFileIsKeptAsideAndReported()
+    {
+        File.WriteAllText(path, """{"Version":1,"Snapshots":[null]}""");
+        var store = new StockStore(path, () => Now);
+
+        Assert.Contains("damaged", store.Problem);
+        Assert.True(File.Exists(path + ".damaged"));
+        store.Record(Saddlebag(new StockItem(2, false, 20)));
+        store.Save();
+        Assert.Single(new StockStore(path, () => Now).For(1));
+    }
+
+    [Fact]
+    public void ARetainerThatClosedMidMoveIsShownButNotCounted()
+    {
+        var store = new StockStore(path, () => Now);
+        store.Record(Retainer("Alpha", TimeSpan.Zero, new StockItem(2, false, 5)));
+        store.MarkUnsettled(1, (ulong)"Alpha".Length);
+
+        var holding = StockCount.Of(new(2, false), [], [], store.For(1), CountEverything, Now);
+        Assert.Equal(0, holding.Total);
+        Assert.Equal(5, holding.Sources.Single(s => s.Label == "Alpha").Quantity);
+    }
+
+    [Fact]
+    public void ContentsSavedByVersion051StillLoadAndCount()
+    {
+        File.WriteAllText(path, """
+            {"Version":1,"Snapshots":[{"CharacterId":1,"Kind":"Retainer","OwnerId":10,"Name":"Alpha","At":"NOW",
+            "Items":[{"ItemId":2,"Hq":false,"Quantity":5}]}]}
+            """.Replace("NOW", Now.ToString("O")));
+
+        var store = new StockStore(path, () => Now);
+
+        Assert.Null(store.Problem);
+        Assert.Equal(5, StockCount.Of(new(2, false), [], [], store.For(1), CountEverything, Now).Total);
     }
 
     [Fact]

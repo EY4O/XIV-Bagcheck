@@ -23,9 +23,9 @@ public sealed class MainWindow : ThemedWindow
         retainers = new RetainersTab(plugin);
         shopping = new ShoppingListTab(plugin);
         about = new AboutTab(plugin);
-        Size = new Vector2(780, 580);
+        Size = new Vector2(820, 600);
         SizeCondition = ImGuiCond.FirstUseEver;
-        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(660, 420), MaximumSize = new Vector2(1600, 1400) };
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(700, 440), MaximumSize = new Vector2(1600, 1400) };
         TitleBarButtons.Add(new TitleBarButton
         {
             Icon = FontAwesomeIcon.Cog,

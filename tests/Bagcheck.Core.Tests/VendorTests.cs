@@ -10,7 +10,7 @@ public class VendorTests
     private static readonly VendorPlace Gridania = new(132, "New Gridania", true);
 
     private static VendorIndex Index() => VendorIndex.Build(
-        [new(1, 5057, false), new(2, 5057, false), new(3, 6000, true)],
+        [new(1, 5057, false), new(2, 5057, false), new(3, 6000, true), new(1, 7000, false)],
         [(10, 1), (11, 2), (12, 3), (10, 1)],
         [(10, Limsa), (11, Island), (11, Gridania)],
         npc => $"NPC {npc}",
@@ -32,6 +32,7 @@ public class VendorTests
         var index = Index();
         Assert.Empty(index.For(6000));
         Assert.Null(index.Price(6000));
+        Assert.Empty(index.For(7000));                     // sold for 0 gil means not really sold
         Assert.Empty(index.For(1));
         Assert.Equal(18u, index.Price(5057));
         Assert.Equal(1, index.ItemCount);

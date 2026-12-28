@@ -31,6 +31,7 @@ shopping. Open it in game with `/bagcheck`.
 - 🗂️ **Groups** — keep each craft's materials together, and pause a group you're not working on yet.
 - 💰 **Price check** — the cheapest worlds on your data centre for everything you still need, with the market tax included.
 - 🧾 **Cost to finish** — roughly what completing the whole list would cost, at a glance.
+- 🧭 **Where to buy** — the same shopping sorted by world, so you can do one world at a time.
 - 🏪 **NPC vendors** — shows when an NPC sells a material for less than the market board, and who and where.
 - 👛 **Retainers** — each retainer's gil and listings, and which listings have been undercut on your home world.
 - 🎨 **Theme** — a dark Bagcheck look with your choice of accent colour, or Dalamud's own style.
@@ -66,7 +67,7 @@ git clone https://github.com/EY4O/XIV-Bagcheck.git
 ```
 
 ```bash
-dotnet build Bagcheck/Bagcheck.slnx -c Release
+dotnet build XIV-Bagcheck/Bagcheck.slnx -c Release
 ```
 
 Then add `src/Bagcheck/bin/Release/Bagcheck.dll` under **`/xlsettings` → Experimental → Dev Plugin Locations** and
@@ -102,7 +103,9 @@ enable it in `/xlplugins`. More in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
   ventures or sales may have changed them.
 - Hover over **Have** to see where your stock is and how old each count is.
 - **HQ only** on an item counts and prices HQ alone; otherwise NQ and HQ both count.
-- The same item in two active groups adds up both amounts; paused groups aren't counted.
+- The same item in two active groups adds up both amounts; paused groups aren't counted. HQ you hold goes to an
+  item's **HQ only** entry first, and is never counted twice.
+- If a retainer is closed while items are still moving, its count is shown but left out until you open it again.
 
 Saddlebag and retainer counting can each be switched off in **Settings → What counts as held**.
 </details>
@@ -113,7 +116,7 @@ Saddlebag and retainer counting can each be switched off in **Settings → What 
 1. In Teamcraft, open your list and press **Copy as text** on a panel (the copy icon in its header).
 2. In Bagcheck, press **Import from Teamcraft**, then **Paste**, and give the group a name.
 3. Each line is marked **Raw material** (ticked), **Craftable** (unticked, tick it to buy it instead),
-   **Not on market** or **Not recognised**.
+   **Not on market** or **Not recognised**. Lines Bagcheck can't read are listed as skipped, never dropped quietly.
 4. **Add to list** creates the group. Later, **Update from Teamcraft** on that group shows what changed; items
    that dropped off the list are only removed if you tick that option.
 
@@ -125,14 +128,18 @@ Names are matched exactly, so Teamcraft needs to be set to the same language as 
 
 - **Check prices** asks Universalis for current listings on your data centre for every item still needed. Done items
   and paused groups are skipped.
-- **Price** is the average cost per unit for the cheapest way to fill what you need, with an estimated 5% market
-  tax. **Where** names the world supplying most of it, with `+n` when more worlds are needed.
-- Hover over a price for every world it's on, the price on your current world, the recent sales median, and how old
-  the data is.
-- When an NPC sells the item for less (read from the game's own shop data), **Where** says **NPC** and the tooltip
-  says who and where. The total uses the NPC price. HQ-only entries never point at an NPC.
-- If the data centre doesn't have enough listings, the world shows in amber and the total says how many aren't
-  fully listed.
+- **Each** is the average cost per unit for the cheapest way to fill what you need, with an estimated 5% market
+  tax, and **Cost** is the whole purchase. **Where** names the world supplying most of it, with `+n` when more worlds
+  are needed. Listings only sell whole, so the cheapest way can mean buying a few extra.
+- Hover over a price for every world it's on, the price on your current world, the recent sales median, and when
+  each world's listings were last seen by a player.
+- Prices follow your list: change an amount, pick up some materials or travel, and the costs update without asking
+  Universalis again. **Stop checking** ends a check early and keeps what has arrived.
+- When an NPC covers what you need for less (read from the game's own shop data), **Where** says **NPC** and the
+  tooltip says who and where. HQ-only entries never point at an NPC, and neither do shops that need a quest or an
+  achievement or only open during an event.
+- Labels above the list point out what the total leaves out or can't promise: items not priced, not fully listed,
+  unusually expensive, or with data over a day old. Hover over one for the details.
 
 Prices move, so treat the total as a guide.
 </details>
@@ -141,9 +148,11 @@ Prices move, so treat the total as a guide.
 <summary><b>👛 Retainers</b></summary>
 
 - Open a summoning bell: every retainer's name and gil is noted, in the game's order.
-- Open a retainer's market: its listings are noted (item, quantity, price, total).
+- Open a retainer's market: its listings are noted (item, quantity, price, total). If the bell later shows a
+  different number listed, the retainer is marked **Changed** until you open its market again.
 - **Check prices** compares each listing with the current listings on your home world and marks it **Lowest** or
-  **Undercut by N**. Your own retainers never count as competition.
+  **Undercut by N**, or **No data** if nobody has uploaded that item yet. Your own retainers never count as
+  competition, including those of your other characters on the same world once Bagcheck has seen them.
 - Find a retainer by name, or an item by name or id, with the filter.
 </details>
 
@@ -152,9 +161,10 @@ Prices move, so treat the total as a guide.
 
 - Bagcheck only reads what the game already shows you. It never clicks, opens windows, moves your character, buys,
   sells or sends anything to the game server.
-- The only outside service it talks to is Universalis, and only when you press **Check prices**.
+- The only outside service it talks to is Universalis, and only when you press **Check prices**. It sends the ids of
+  the items to look up and the name of your data centre or home world, never your character, retainers or amounts.
 - Your list and settings live in Dalamud's plugin config; retainer and saddlebag records are kept in `retainers.json`
-  and `stock.json` in Bagcheck's plugin config folder. Nothing leaves your PC.
+  and `stock.json` in Bagcheck's plugin config folder, on your PC.
 </details>
 
 ---

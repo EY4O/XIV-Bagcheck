@@ -5,8 +5,9 @@ public sealed record VendorPlace(uint TerritoryId, string Zone, bool HasAetheryt
 
 public sealed record VendorOffer(uint ItemId, string Npc, VendorPlace Place, uint Price);
 
-/// <summary>A gil shop row. Rows that need a quest are left out of the index.</summary>
-public sealed record ShopRow(uint ShopId, uint ItemId, bool QuestGated);
+/// <summary>A gil shop row.</summary>
+/// <param name="Locked">Needs a quest or an achievement, or is only there during an event. Left out of the index.</param>
+public sealed record ShopRow(uint ShopId, uint ItemId, bool Locked);
 
 /// <summary>Which NPCs sell each item for gil, and where they stand, built from the game's shop and NPC sheets.</summary>
 public sealed class VendorIndex
@@ -51,8 +52,11 @@ public sealed class VendorIndex
         IEnumerable<(uint Npc, VendorPlace Place)> placements, Func<uint, string> npcName, Func<uint, uint> price)
     {
         var shopItems = new Dictionary<uint, HashSet<uint>>();
-        foreach (var row in rows.Where(r => r.ItemId != 0 && !r.QuestGated))
+        var prices = new Dictionary<uint, uint>();
+        foreach (var row in rows.Where(r => r.ItemId != 0 && !r.Locked))
         {
+            if (!prices.TryGetValue(row.ItemId, out var gil)) prices[row.ItemId] = gil = price(row.ItemId);
+            if (gil == 0) continue; // no price means it isn't really for sale
             if (!shopItems.TryGetValue(row.ShopId, out var items)) shopItems[row.ShopId] = items = [];
             items.Add(row.ItemId);
         }
@@ -71,6 +75,6 @@ public sealed class VendorIndex
 
         var places = placements.Where(p => names.ContainsKey(p.Npc)).GroupBy(p => p.Npc)
             .ToDictionary(g => g.Key, g => g.Select(p => p.Place).DistinctBy(p => p.TerritoryId).ToArray());
-        return new(sellers, places, names, sellers.Keys.ToDictionary(item => item, price));
+        return new(sellers, places, names, prices);
     }
 }

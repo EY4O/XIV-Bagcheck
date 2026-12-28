@@ -1,86 +1,56 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
+using Bagcheck.Core.Market;
 using Bagcheck.Core.Shopping;
 
 namespace Bagcheck.Game;
 
-/// <summary>Checks data-centre prices on Universalis for everything the shopping list still needs, when asked.</summary>
+/// <summary>
+/// Data-centre prices for what the shopping list still needs. Universalis is only asked when you press the button; what
+/// it sent is kept, so prices follow the list as amounts change or you travel.
+/// </summary>
 public sealed class PriceChecker(Plugin plugin) : IDisposable
 {
-    private sealed record Job(ItemKey Key, string Name, long Wanted, NpcOffer? Npc);
+    private readonly record struct Asked(long Wanted, int World, NpcOffer? Npc, MarketSnapshot Market);
 
-    private readonly ConcurrentDictionary<ItemKey, PriceCheck> results = new();
-    private readonly ConcurrentQueue<string> failures = new();
-    private CancellationTokenSource? cancel;
-    private Task? running;
-    private int total;
-    private int done;
+    private readonly Dictionary<ItemKey, (Asked Asked, PriceCheck Check)> worked = [];
+    private readonly Dictionary<uint, NpcOffer?> npcs = [];
 
-    public bool Running => running is { IsCompleted: false };
-    public int Total => total;
-    public int Done => done;
-    public DateTimeOffset? CheckedAt { get; private set; }
-    public string DataCentre { get; private set; } = "";
-    public IReadOnlyCollection<string> Failures => failures.ToArray();
+    /// <summary>The fetch itself: progress, failures and when it was done.</summary>
+    public MarketCheck Fetch { get; } = new(plugin.Market.Client, 20);
 
-    public PriceCheck? For(ItemKey key) => results.GetValueOrDefault(key);
-    public IEnumerable<PriceCheck> All => results.Values;
+    public string DataCentre => Fetch.Scope;
 
-    /// <summary>Starts a check. Everything read from the game is read here, on the game thread.</summary>
-    public void Start(IReadOnlyCollection<Need> needs)
+    /// <summary>You've travelled to a data centre these prices don't cover.</summary>
+    public bool Elsewhere => DataCentre.Length > 0 && Worlds.DataCentre is { Length: > 0 } here && here != DataCentre;
+
+    public void Start(IEnumerable<Need> needs) => Fetch.Start(needs.Where(n => !n.Done).Select(n => Request(n.Key)), Worlds.DataCentre);
+
+    /// <summary>Prices for what's needed now, or null if the item wasn't in the last check.</summary>
+    public PriceCheck? For(Need need)
     {
-        if (Running) return;
-        var scope = Worlds.DataCentre;
-        if (scope.Length == 0) return;
-
-        var jobs = needs.Where(n => !n.Done)
-            .Select(n => new Job(n.Key, n.Name, n.Short, Npc(n.Key.ItemId)))
-            .ToList();
-        results.Clear();
-        failures.Clear();
-        total = jobs.Count;
-        done = 0;
-        DataCentre = scope;
-        CheckedAt = null;
-        if (jobs.Count == 0) return;
-
-        var world = (int)Worlds.Current;
-        cancel = new CancellationTokenSource();
-        var token = cancel.Token;
-        running = Task.Run(async () =>
-        {
-            foreach (var job in jobs)
-            {
-                token.ThrowIfCancellationRequested();
-                try
-                {
-                    var market = await plugin.Market.Client
-                        .GetAsync(job.Key.ItemId, job.Key.HqOnly ? true : null, scope, 20, token).ConfigureAwait(false);
-                    results[job.Key] = Prices.Check(job.Key, job.Wanted, market, world, job.Npc);
-                }
-                catch (Exception ex) when (!token.IsCancellationRequested)
-                {
-                    failures.Enqueue($"{job.Name}: {ex.GetBaseException().Message}");
-                }
-                Interlocked.Increment(ref done);
-            }
-            CheckedAt = DateTimeOffset.UtcNow;
-        }, token);
+        if (need.Done || Fetch.For(DataCentre, Request(need.Key)) is not { } market) return null;
+        var asked = new Asked(need.Short, (int)Worlds.Current, Npc(need.Key.ItemId), market);
+        if (!worked.TryGetValue(need.Key, out var last) || last.Asked != asked)
+            worked[need.Key] = last = (asked, Prices.Check(need.Key, asked.Wanted, market, asked.World, asked.Npc));
+        return last.Check;
     }
+
+    /// <summary>Why an item has no price after a check.</summary>
+    public string WhyNot(ItemKey key) => Fetch.FailureOf(Request(key)) ?? "Added since the last check.";
+
+    private static MarketRequest Request(ItemKey key) => new(key.ItemId, key.HqOnly ? true : null);
 
     private NpcOffer? Npc(uint itemId)
     {
-        var offer = plugin.Vendors.Index.For(itemId).FirstOrDefault();
-        return offer == null ? null : new NpcOffer(offer.Npc, offer.Place.Zone, offer.Price);
+        if (npcs.TryGetValue(itemId, out var known)) return known;
+        var index = plugin.Vendors.Index;
+        if (index.ItemCount == 0) return null; // still being read
+        var offers = index.For(itemId);
+        return npcs[itemId] = offers.Count == 0 ? null
+            : new NpcOffer(offers[0].Npc, offers[0].Place.Zone, offers[0].Price, offers.Count - 1);
     }
 
-    public void Dispose()
-    {
-        cancel?.Cancel();
-        if (running != null) _ = running.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
-    }
+    public void Dispose() => Fetch.Dispose();
 }

@@ -13,8 +13,15 @@ public sealed class ItemCatalog(IDataManager data)
 {
     private List<ItemInfo>? searchable;
     private Dictionary<string, ItemInfo>? byName;
+    private readonly Dictionary<uint, ItemInfo?> known = [];
 
-    public ItemInfo? Get(uint itemId) => data.GetExcelSheet<Item>().GetRowOrDefault(itemId) is { } item ? ToInfo(item) : null;
+    /// <summary>Kept once read, as the windows ask for every row's icon every frame.</summary>
+    public ItemInfo? Get(uint itemId)
+    {
+        if (!known.TryGetValue(itemId, out var info))
+            known[itemId] = info = data.GetExcelSheet<Item>().GetRowOrDefault(itemId) is { } item ? ToInfo(item) : null;
+        return info;
+    }
 
     /// <summary>Items whose name contains the query, or the item with that id if the query is a number.</summary>
     public IReadOnlyList<ItemInfo> Search(string query, int max = 25)

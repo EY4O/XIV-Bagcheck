@@ -48,6 +48,21 @@ public class ShoppingListTests
     }
 
     [Fact]
+    public void HqStockOnlyCountsOnce()
+    {
+        var list = new ShoppingList();
+        list.Add(5057, "Iron Ingot", true, 10, null, out _);
+        list.Add(5057, "Iron Ingot", false, 10, null, out _);
+
+        // 12 HQ and 3 NQ: ten HQ go to the HQ-only entry, which leaves 5 for the other.
+        var needs = ShoppingNeeds.Of(list, key => key.HqOnly ? 12 : 15);
+
+        Assert.True(needs[new ItemKey(5057, true)].Done);
+        Assert.Equal((5L, 10L, 5L), (needs[new ItemKey(5057, false)].Held, needs[new ItemKey(5057, false)].SetAside,
+            needs[new ItemKey(5057, false)].Short));
+    }
+
+    [Fact]
     public void HoldingEnoughMarksAnItemDone()
     {
         var list = new ShoppingList();

@@ -2,7 +2,7 @@ using Bagcheck.Core.Market;
 
 namespace Bagcheck.Core.Retainers;
 
-public enum Standing { Unknown, Lowest, Undercut }
+public enum Standing { Unknown, NoData, Lowest, Undercut }
 
 /// <summary>How one listing compares with the cheapest listing that isn't yours.</summary>
 public sealed record Comparison(Standing Standing, ulong By, int? Cheapest)
@@ -11,6 +11,7 @@ public sealed record Comparison(Standing Standing, ulong By, int? Cheapest)
     {
         Standing.Lowest => "Lowest",
         Standing.Undercut => $"Undercut by {By:N0}",
+        Standing.NoData => "No data",
         _ => "Not checked",
     };
 }
@@ -26,7 +27,7 @@ public static class RetainerView
     public static RetainerTotals Totals(IReadOnlyCollection<RetainerRecord> records) => new(
         records.Count(r => r.Available),
         records.Count,
-        records.Where(r => r.Available).Sum(r => r.Listings?.Length ?? r.MarketCount),
+        records.Where(r => r.Available).Sum(r => r.Listed),
         (ulong)records.Sum(r => (long)r.Gil));
 
     /// <summary>
@@ -50,11 +51,12 @@ public static class RetainerView
 
     /// <summary>
     /// Compares a listing with the market. Listings from any of <paramref name="ownRetainers"/> are ignored, so your
-    /// own retainers never count as competition.
+    /// own retainers never count as competition. A world nobody has uploaded this item from says nothing either way.
     /// </summary>
     public static Comparison Compare(RetainerListing listing, MarketSnapshot? market, IReadOnlySet<string> ownRetainers)
     {
         if (market == null) return new(Standing.Unknown, 0, null);
+        if (market.UploadedAt == null) return new(Standing.NoData, 0, null);
         var cheapest = (market.Data.Listings ?? [])
             .Where(l => l.Hq == listing.Hq && l.PricePerUnit > 0 && !ownRetainers.Contains(l.RetainerName ?? ""))
             .Select(l => (int?)l.PricePerUnit)

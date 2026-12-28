@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Bagcheck.Core.Shopping;
 
 namespace Bagcheck.Core.Stock;
@@ -9,10 +8,16 @@ public sealed record StockItem(uint ItemId, bool Hq, long Quantity)
 }
 
 /// <summary>What the saddlebag (owner 0) or one retainer held when last seen. Market listings are not included.</summary>
-public sealed record StockSnapshot(ulong CharacterId, string Kind, ulong OwnerId, string Name, DateTimeOffset At, StockItem[] Items)
+/// <param name="Unsettled">The visit ended while items were still moving, so the contents may have changed since.</param>
+public sealed record StockSnapshot(ulong CharacterId, string Kind, ulong OwnerId, string Name, DateTimeOffset At, StockItem[] Items,
+    bool Unsettled = false)
 {
     public const string Saddlebag = "Saddlebag";
     public const string Retainer = "Retainer";
+
+    public static bool SameItems(StockItem[] a, StockItem[] b) =>
+        a.Length == b.Length &&
+        a.OrderBy(i => i.ItemId).ThenBy(i => i.Hq).SequenceEqual(b.OrderBy(i => i.ItemId).ThenBy(i => i.Hq));
 }
 
 /// <summary>Saddlebag and retainer contents per character as last seen, kept in stock.json.</summary>
@@ -23,37 +28,25 @@ public sealed class StockStore
     // The saddlebag is read every second while it's open; an unchanged reading only needs saving now and then.
     private static readonly TimeSpan RefreshEvery = TimeSpan.FromMinutes(10);
 
-    private readonly string path;
-    private readonly Func<DateTimeOffset> clock;
+    private readonly JsonFile<Document> file;
     private readonly List<StockSnapshot> snapshots = [];
     private readonly Dictionary<(ulong, string, ulong), DateTimeOffset> saved = [];
-    private bool canWrite = true;
 
     private sealed record Document(int Version, List<StockSnapshot> Snapshots);
 
-    public string? Error { get; private set; }
+    public string? Problem => file.Problem;
     public bool Dirty { get; private set; }
 
     public StockStore(string path, Func<DateTimeOffset>? clock = null)
     {
-        this.path = path;
-        this.clock = clock ?? (() => DateTimeOffset.UtcNow);
-        if (!File.Exists(path)) return;
-        try
-        {
-            var document = JsonSerializer.Deserialize<Document>(File.ReadAllText(path));
-            if (document is not { Version: 1, Snapshots: not null } || document.Snapshots.Any(s =>
-                    s is null || s.CharacterId == 0 || s.Items is null || s.Kind is not (StockSnapshot.Saddlebag or StockSnapshot.Retainer)))
-                throw new JsonException("The file is not a Bagcheck stock file.");
-            var cutoff = this.clock() - KeepFor;
-            snapshots.AddRange(document.Snapshots.Where(s => s.At >= cutoff));
-            foreach (var s in snapshots) saved[Key(s)] = s.At;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            canWrite = false;
-            Error = "Saved saddlebag and retainer contents could not be read, so they won't be saved this session: " + ex.Message;
-        }
+        file = new(path, "saddlebag and retainer contents");
+        var document = file.Load(d => d is { Version: 1, Snapshots: not null } && d.Snapshots.All(s =>
+            s is { CharacterId: not 0, Items: not null, Kind: StockSnapshot.Saddlebag or StockSnapshot.Retainer } &&
+            s.Items.All(i => i is not null)));
+        if (document == null) return;
+        var cutoff = (clock?.Invoke() ?? DateTimeOffset.UtcNow) - KeepFor;
+        snapshots.AddRange(document.Snapshots.Where(s => s.At >= cutoff));
+        foreach (var s in snapshots) saved[Key(s)] = s.At;
     }
 
     public IReadOnlyList<StockSnapshot> For(ulong characterId) => snapshots.Where(s => s.CharacterId == characterId).ToList();
@@ -63,10 +56,20 @@ public sealed class StockStore
     {
         var key = Key(snapshot);
         var index = snapshots.FindIndex(s => Key(s) == key);
-        var changed = index < 0 || snapshots[index].Name != snapshot.Name || !Same(snapshots[index].Items, snapshot.Items);
+        var changed = index < 0 || snapshots[index].Name != snapshot.Name || snapshots[index].Unsettled != snapshot.Unsettled ||
+                      !StockSnapshot.SameItems(snapshots[index].Items, snapshot.Items);
         if (index < 0) snapshots.Add(snapshot);
         else snapshots[index] = snapshot;
         if (changed || !saved.TryGetValue(key, out var at) || snapshot.At - at >= RefreshEvery) Dirty = true;
+    }
+
+    /// <summary>Stops counting a retainer's last reading until it's seen again.</summary>
+    public void MarkUnsettled(ulong characterId, ulong retainerId)
+    {
+        var index = snapshots.FindIndex(s => Key(s) == (characterId, StockSnapshot.Retainer, retainerId));
+        if (index < 0 || snapshots[index].Unsettled) return;
+        snapshots[index] = snapshots[index] with { Unsettled = true };
+        Dirty = true;
     }
 
     /// <summary>Forgets a retainer that has been dismissed.</summary>
@@ -78,27 +81,12 @@ public sealed class StockStore
 
     public void Save()
     {
-        if (!canWrite) { Dirty = false; return; }
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Document(1, snapshots)));
-            File.Move(path + ".tmp", path, true);
-            foreach (var s in snapshots) saved[Key(s)] = s.At;
-            Error = null;
-            Dirty = false;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Error = "Couldn't save saddlebag and retainer contents: " + ex.Message;
-        }
+        if (!file.Save(new Document(1, snapshots))) return;
+        foreach (var s in snapshots) saved[Key(s)] = s.At;
+        Dirty = false;
     }
 
     private static (ulong, string, ulong) Key(StockSnapshot s) => (s.CharacterId, s.Kind, s.OwnerId);
-
-    private static bool Same(StockItem[] a, StockItem[] b) =>
-        a.Length == b.Length &&
-        a.OrderBy(i => i.ItemId).ThenBy(i => i.Hq).SequenceEqual(b.OrderBy(i => i.ItemId).ThenBy(i => i.Hq));
 }
 
 /// <param name="NotCounted">Why this source is shown but left out of the total, or null when it counts.</param>
@@ -135,6 +123,7 @@ public static class StockCount
                 continue;
             }
             var why = !options.CountRetainers ? "retainers not counted (Settings)"
+                : snapshot.Unsettled ? "it closed while items were moving; visit the retainer to refresh"
                 : now - snapshot.At > maxAge ? $"seen over {maxAge.TotalHours:0} h ago; visit the retainer to refresh"
                 : null;
             sources.Add(new(snapshot.Name, quantity, snapshot.At, why));

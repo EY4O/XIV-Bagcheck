@@ -81,7 +81,9 @@ public sealed class ShoppingList
 }
 
 /// <summary>What the list needs of one item and quality, added up across every active entry, against what you hold.</summary>
-public sealed record Need(ItemKey Key, string Name, long Needed, long Held, int Entries)
+/// <param name="Held">What you hold that counts towards this.</param>
+/// <param name="SetAside">HQ you hold that isn't counted here because HQ-only entries for the same item need it.</param>
+public sealed record Need(ItemKey Key, string Name, long Needed, long Held, int Entries, long SetAside = 0)
 {
     public long Short => Math.Max(0, Needed - Held);
     public bool Done => Short == 0;
@@ -89,13 +91,17 @@ public sealed record Need(ItemKey Key, string Name, long Needed, long Held, int 
 
 public static class ShoppingNeeds
 {
-    public static IReadOnlyDictionary<ItemKey, Need> Of(ShoppingList list, Func<ItemKey, long> held) =>
-        list.Items.Where(list.IsActive)
-            .GroupBy(i => i.GetKey())
-            .ToDictionary(g => g.Key, g => new Need(
-                g.Key,
-                g.First().Name,
-                g.Sum(i => (long)i.Needed),
-                held(g.Key),
-                g.Count()));
+    /// <param name="held">How many you hold of an item: HQ alone for an HQ-only key, both qualities otherwise.</param>
+    public static IReadOnlyDictionary<ItemKey, Need> Of(ShoppingList list, Func<ItemKey, long> held)
+    {
+        var needed = list.Items.Where(list.IsActive).GroupBy(i => i.GetKey()).ToDictionary(g => g.Key, g => g.ToList());
+        return needed.ToDictionary(n => n.Key, n =>
+        {
+            // The same HQ item can't fill an HQ-only entry and an any-quality one, so HQ-only entries go first.
+            long setAside = 0;
+            if (!n.Key.HqOnly && needed.TryGetValue(n.Key with { HqOnly = true }, out var hqEntries))
+                setAside = Math.Min(held(n.Key with { HqOnly = true }), hqEntries.Sum(i => (long)i.Needed));
+            return new Need(n.Key, n.Value[0].Name, n.Value.Sum(i => (long)i.Needed), held(n.Key) - setAside, n.Value.Count, setAside);
+        });
+    }
 }

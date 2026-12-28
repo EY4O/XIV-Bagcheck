@@ -4,6 +4,7 @@ using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Bagcheck.Core.Market;
 using Bagcheck.Game;
 using Bagcheck.Windows;
 
@@ -39,7 +40,7 @@ public sealed class Plugin : IDalamudPlugin
         _ = Vendors.Index; // starts reading the vendor sheets in the background
         Market = new MarketService();
         Reader = new GameReader(this);
-        ListingPrices = new ListingPrices(Market);
+        ListingPrices = new MarketCheck(Market.Client, 1);
         Prices = new PriceChecker(this);
 
         MainWindow = new MainWindow(this);
@@ -68,7 +69,10 @@ public sealed class Plugin : IDalamudPlugin
     public ItemCatalog Items { get; }
     public MarketService Market { get; }
     public GameReader Reader { get; }
-    public ListingPrices ListingPrices { get; }
+
+    /// <summary>Home-world listings of what your retainers are selling.</summary>
+    public MarketCheck ListingPrices { get; }
+
     public VendorCatalog Vendors { get; }
     public PriceChecker Prices { get; }
     private MainWindow MainWindow { get; }
@@ -103,11 +107,18 @@ public sealed class Plugin : IDalamudPlugin
     private void OnUpdate(IFramework framework)
     {
         Reader.Update();
-        ListingPrices.Update();
         if (dirtySince is { } since && DateTime.UtcNow - since >= SaveDelay)
         {
             dirtySince = null;
-            Configuration.Save();
+            try
+            {
+                Configuration.Save();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Saving the shopping list failed; trying again");
+                MarkDirty();
+            }
         }
     }
 
